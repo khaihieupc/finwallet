@@ -7,11 +7,7 @@ import com.example.finwalletapplication.user.entity.User;
 import com.example.finwalletapplication.user.service.UserService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/users")
@@ -26,8 +22,13 @@ public class UserController {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<UserResponse> register(@Valid @RequestBody RegisterUserRequest request) {
-        User user = userService.register(request.getEmail(), request.getPhoneNumber());
+        User user = userService.register(request.getEmail(), request.getPhoneNumber(), request.getPassword());
         UserResponse userResponse = new UserResponse(user.getId(), user.getEmail(), user.getPhoneNumber(), user.getCreatedAt());
         return new ApiResponse<>(HttpStatus.CREATED.value(), "Đăng ký thành công.", userResponse);
+    }
+
+    @GetMapping("/test")
+    public String test() {
+        return "Testing";
     }
 }

@@ -1,5 +1,7 @@
 package com.example.finwalletapplication.user.entity;
 
+import com.example.finwalletapplication.user.enums.UserRole;
+import com.example.finwalletapplication.user.enums.UserStatus;
 import com.example.finwalletapplication.wallet.entity.Wallet;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -35,8 +37,20 @@ public class User {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    @OneToOne(mappedBy = "user")
+    @OneToOne(mappedBy = "user", fetch = FetchType.LAZY)
     private Wallet wallet;
+
+    @Setter
+    @Column(name = "password_hash", length = 255)
+    private String passwordHash;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private UserRole role = UserRole.CUSTOMER;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private UserStatus status = UserStatus.ACTIVE;
 
     protected User() {
     }

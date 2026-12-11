@@ -1,7 +1,9 @@
 package com.example.finwalletapplication.common.exception;
 
 import com.example.finwalletapplication.common.response.ApiResponse;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.BindingResult;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -11,11 +13,30 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResponse<Void>> handleIllegalArgumentException(IllegalArgumentException e) {
-          return ResponseEntity.badRequest().body(new ApiResponse<>(400, e.getMessage(), null));
+          return ResponseEntity.badRequest().body(new ApiResponse<>(HttpStatus.BAD_REQUEST.value(), e.getMessage(), null));
     }
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodArgumentNotValidException(MethodArgumentNotValidException e) {
-        String message = e.getBindingResult().getFieldErrors().getFirst().getDefaultMessage();
-        return ResponseEntity.badRequest().body(new ApiResponse<>(400, message, null));
+        BindingResult bindingResult = e.getBindingResult();
+        ObjectError error = bindingResult.getFieldError();
+        if (error == null) {
+            error = bindingResult.getGlobalError();
+        }
+        String message = error == null ? null : error.getDefaultMessage();
+        if (message == null || message.isBlank()) {
+            message = "Dữ liệu yêu cầu không hợp lệ.";
+        }
+        return ResponseEntity.badRequest().body(new ApiResponse<>(HttpStatus.BAD_REQUEST.value(), message, null));
+    }
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidCredentialsException(
+            InvalidCredentialsException e) {
+        return ResponseEntity
+                .status(HttpStatus.UNAUTHORIZED)
+                .body(new ApiResponse<>(
+                        HttpStatus.UNAUTHORIZED.value(),
+                        e.getMessage(),
+                        null
+                ));
     }
 }

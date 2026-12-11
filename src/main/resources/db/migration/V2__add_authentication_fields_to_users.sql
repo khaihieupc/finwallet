@@ -1,0 +1,6 @@
+ALTER TABLE users
+    ADD COLUMN password_hash VARCHAR(255),
+    ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'CUSTOMER',
+    ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    ADD CONSTRAINT users_role_check CHECK (role IN ('CUSTOMER', 'ADMIN')),
+    ADD CONSTRAINT users_status_check CHECK (status IN ('ACTIVE', 'LOCKED'));
