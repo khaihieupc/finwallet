@@ -19,7 +19,6 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -27,12 +26,10 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -41,7 +38,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class JwtAuthenticationFilterTest {
     private static final String TOKEN = "test-token";
-    private static final String USER_ID = "user-123";
+    private static final UUID USER_ID = UUID.fromString("123e4567-e89b-12d3-a456-426614174000");
 
     @Mock
     private JwtService jwtService;
@@ -75,6 +72,7 @@ class JwtAuthenticationFilterTest {
         assertNotNull(authentication);
         assertTrue(authentication.isAuthenticated());
         assertEquals(USER_ID, authentication.getPrincipal());
+        assertInstanceOf(UUID.class, authentication.getPrincipal());
         assertEquals(List.of(expectedAuthority),
                 authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList());
     }
@@ -105,8 +103,21 @@ class JwtAuthenticationFilterTest {
 
         assertNull(runFilter());
     }
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {
+            " ",
+            "invalid-user-id",
+            "12345",
+            "1-1-1-1-1"
+    })
+    void doesNotAuthenticateTokenWithInvalidSubject(String subject) throws ServletException, IOException {
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
+        stubTokenClaims(subject, "CUSTOMER");
 
-
+        assertNull(runFilter());
+        verify(jwtService).extractClaims(TOKEN);
+    }
 
     @Test
     void doesNotOverrideExistingAuthentication() throws ServletException, IOException {
@@ -119,9 +130,27 @@ class JwtAuthenticationFilterTest {
         verifyNoInteractions(jwtService);
     }
 
+    @Test
+    void authenticatesTokenWithUppercaseSubject() throws ServletException, IOException {
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
+        stubTokenClaims(USER_ID.toString().toUpperCase(Locale.ROOT), "CUSTOMER");
+
+        Authentication authentication = runFilter();
+
+        assertNotNull(authentication);
+        assertTrue(authentication.isAuthenticated());
+        assertEquals(USER_ID, authentication.getPrincipal());
+        assertEquals(List.of("ROLE_CUSTOMER"),
+                authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList());
+    }
+
     private void stubValidToken(String role) {
+        stubTokenClaims(USER_ID.toString(), role);
+    }
+
+    private void stubTokenClaims(String subject, String role) {
         Claims claims = Jwts.claims()
-                .subject(USER_ID)
+                .subject(subject)
                 .add("role", role)
                 .expiration(Date.from(Instant.now().plusSeconds(60)))
                 .build();

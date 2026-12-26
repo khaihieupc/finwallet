@@ -1,13 +1,17 @@
 package com.example.finwalletapplication.user.controller;
 
 import com.example.finwalletapplication.common.response.ApiResponse;
+import com.example.finwalletapplication.user.dto.CurrentUserResponse;
 import com.example.finwalletapplication.user.dto.RegisterUserRequest;
 import com.example.finwalletapplication.user.dto.UserResponse;
 import com.example.finwalletapplication.user.entity.User;
 import com.example.finwalletapplication.user.service.UserService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/users")
@@ -27,8 +31,17 @@ public class UserController {
         return new ApiResponse<>(HttpStatus.CREATED.value(), "Đăng ký thành công.", userResponse);
     }
 
-    @GetMapping("/test")
-    public String test() {
-        return "Testing";
+    @GetMapping("/me")
+    public ApiResponse<CurrentUserResponse> getCurrentUser(
+            @AuthenticationPrincipal UUID userId) {
+        User user = userService.getCurrentUser(userId);
+        CurrentUserResponse currentUserResponse = new CurrentUserResponse(user.getId()
+                , user.getEmail()
+                , user.getPhoneNumber()
+                , user.getRole()
+                , user.getStatus()
+                , user.getCreatedAt()
+        );
+        return new ApiResponse<>(HttpStatus.OK.value(), "Success", currentUserResponse);
     }
 }

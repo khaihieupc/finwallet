@@ -1,6 +1,9 @@
 package com.example.finwalletapplication.user.service;
 
+import com.example.finwalletapplication.common.exception.UserLockedException;
+import com.example.finwalletapplication.common.exception.UserNotAuthenticatedException;
 import com.example.finwalletapplication.user.entity.User;
+import com.example.finwalletapplication.user.enums.UserStatus;
 import com.example.finwalletapplication.user.repository.UserRepository;
 import com.example.finwalletapplication.wallet.entity.Wallet;
 import com.example.finwalletapplication.wallet.repository.WalletRepository;
@@ -44,8 +47,20 @@ public class UserService {
     }
 
     @Transactional
-    public void updateEmail(UUID id,String email) {
+    public void updateEmail(UUID id, String email) {
         User user = userRepository.findById(id).orElseThrow();
         user.setEmail(email);
+    }
+
+    @Transactional(readOnly = true)
+    public User getCurrentUser(UUID userId) {
+        if (userId == null) {
+            throw new UserNotAuthenticatedException("User not authenticated");
+        }
+        User user = userRepository.findById(userId).orElseThrow(() -> new UserNotAuthenticatedException("User not authenticated."));
+        if (UserStatus.ACTIVE != user.getStatus()) {
+            throw new UserLockedException("User is locked");
+        }
+        return user;
     }
 }

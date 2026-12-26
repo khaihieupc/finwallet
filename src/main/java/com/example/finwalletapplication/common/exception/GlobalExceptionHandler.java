@@ -1,6 +1,7 @@
 package com.example.finwalletapplication.common.exception;
 
 import com.example.finwalletapplication.common.response.ApiResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
@@ -50,4 +51,16 @@ public class GlobalExceptionHandler {
                 ));
     }
 
+    @ExceptionHandler(UserNotAuthenticatedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUserNotAuthenticatedException() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+                .body(new ApiResponse<>(HttpStatus.UNAUTHORIZED.value(), "Authentication required", null));
+    }
+
+    @ExceptionHandler(UserLockedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUserLockedException() {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new ApiResponse<>(HttpStatus.FORBIDDEN.value(), "User account is locked", null));
+    }
 }

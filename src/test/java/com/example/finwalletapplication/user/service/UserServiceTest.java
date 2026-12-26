@@ -1,16 +1,27 @@
 package com.example.finwalletapplication.user.service;
 
+import com.example.finwalletapplication.common.exception.UserLockedException;
+import com.example.finwalletapplication.common.exception.UserNotAuthenticatedException;
 import com.example.finwalletapplication.user.entity.User;
+import com.example.finwalletapplication.user.enums.UserRole;
+import com.example.finwalletapplication.user.enums.UserStatus;
 import com.example.finwalletapplication.user.repository.UserRepository;
 import com.example.finwalletapplication.wallet.entity.Wallet;
 import com.example.finwalletapplication.wallet.repository.WalletRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -137,5 +148,52 @@ class UserServiceTest {
                 () -> userService.register(email, phoneNumber, PASSWORD));
 
         assertSame(walletSaveFailure, thrown);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = UserRole.class, names = {"CUSTOMER", "ADMIN"})
+    void getCurrentUserReturnsActiveUser(UserRole role) {
+        UUID userId = UUID.randomUUID();
+        User user = new User("user@example.com", "0912345678");
+        ReflectionTestUtils.setField(user, "role", role);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        assertSame(user, userService.getCurrentUser(userId));
+
+        verify(userRepository).findById(userId);
+        verifyNoInteractions(walletRepository, passwordEncoder);
+    }
+
+    @Test
+    void getCurrentUserRejectsNullUserId() {
+        assertThrows(UserNotAuthenticatedException.class, () -> userService.getCurrentUser(null));
+
+        verifyNoInteractions(userRepository, walletRepository, passwordEncoder);
+    }
+
+    @Test
+    void getCurrentUserRejectsUnknownUserId() {
+        UUID userId = UUID.randomUUID();
+        when(userRepository.findById(userId)).thenReturn(Optional.empty());
+
+        assertThrows(UserNotAuthenticatedException.class, () -> userService.getCurrentUser(userId));
+
+        verify(userRepository).findById(userId);
+        verifyNoInteractions(walletRepository, passwordEncoder);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @EnumSource(value = UserStatus.class, names = "LOCKED")
+    void getCurrentUserRejectsLockedOrNullStatus(UserStatus status) {
+        UUID userId = UUID.randomUUID();
+        User user = new User("user@example.com", "0912345678");
+        ReflectionTestUtils.setField(user, "status", status);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        assertThrows(UserLockedException.class, () -> userService.getCurrentUser(userId));
+
+        verify(userRepository).findById(userId);
+        verifyNoInteractions(walletRepository, passwordEncoder);
     }
 }

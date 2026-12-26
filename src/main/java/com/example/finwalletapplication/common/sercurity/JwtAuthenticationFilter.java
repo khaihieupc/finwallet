@@ -17,6 +17,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
@@ -51,11 +52,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (userId == null || userId.isBlank() || role == null || claims.getExpiration() == null) {
                 return;
             }
-
+            UUID authenticatedUserId = UUID.fromString(userId);
+            if (!authenticatedUserId.toString().equalsIgnoreCase(userId)) {
+                return;
+            }
             UserRole userRole = UserRole.valueOf(role);
             SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + userRole.name());
             UsernamePasswordAuthenticationToken authentication =
-                    UsernamePasswordAuthenticationToken.authenticated(userId, null, List.of(authority));
+                    UsernamePasswordAuthenticationToken.authenticated(authenticatedUserId, null, List.of(authority));
 
             SecurityContext context = SecurityContextHolder.createEmptyContext();
             context.setAuthentication(authentication);
