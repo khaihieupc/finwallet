@@ -2,8 +2,11 @@ package com.example.finwalletapplication.auth.service;
 
 import com.example.finwalletapplication.auth.dto.LoginRequest;
 import com.example.finwalletapplication.auth.dto.LoginResponse;
+import com.example.finwalletapplication.auth.dto.LogoutRequest;
+import com.example.finwalletapplication.auth.dto.RefreshTokenRequest;
 import com.example.finwalletapplication.common.config.JwtProperties;
 import com.example.finwalletapplication.common.exception.InvalidCredentialsException;
+import com.example.finwalletapplication.common.exception.InvalidRefreshTokenException;
 import com.example.finwalletapplication.common.sercurity.JwtService;
 import com.example.finwalletapplication.user.entity.User;
 import com.example.finwalletapplication.user.enums.UserStatus;
@@ -17,13 +20,17 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final JwtProperties jwtProperties;
-    private static final String BEARER_PREFIX = "Bearer";
+    private final RefreshTokenService refreshTokenService;
+    private final RefreshTokenTransactionService refreshTokenTransactionService;
+    private static final String TOKEN_TYPE = "Bearer";
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService, JwtProperties jwtProperties) {
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService, JwtProperties jwtProperties, RefreshTokenService refreshTokenService, RefreshTokenTransactionService refreshTokenTransactionService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.jwtProperties = jwtProperties;
+        this.refreshTokenService = refreshTokenService;
+        this.refreshTokenTransactionService = refreshTokenTransactionService;
     }
 
 
@@ -38,10 +45,27 @@ public class AuthService {
             throw new InvalidCredentialsException(loginFailMessage);
         }
         if (!UserStatus.ACTIVE.equals(user.getStatus())) {
-            throw new InvalidCredentialsException("Tài khoản bị khóa");
+            throw new InvalidCredentialsException("User is not active");
         }
         String accessToken = jwtService.generateAccessToken(user);
-        return new LoginResponse(accessToken, BEARER_PREFIX, jwtProperties.getAccessTokenExpiration()/1000);
+        String refreshToken = refreshTokenService.createRefreshToken(user);
+        return new LoginResponse(accessToken
+                , refreshToken
+                , TOKEN_TYPE
+                , jwtProperties.getAccessTokenExpiration() / 1000
+                , jwtProperties.getRefreshTokenExpiration() / 1000);
 
+    }
+
+    public LoginResponse refresh(RefreshTokenRequest request) {
+        RefreshTokenTransactionResult refreshTokenTransactionResult = refreshTokenTransactionService.executeRefresh(request.getRefreshToken());
+        if (RefreshTokenRotationStatus.REUSE_DETECTED.equals(refreshTokenTransactionResult.status())) {
+            throw new InvalidRefreshTokenException("Refresh token has been reused");
+        }
+        return refreshTokenTransactionResult.response();
+    }
+
+    public void logout(LogoutRequest request) {
+        refreshTokenService.revokeTokenFamilyByRawToken(request.getRefreshToken());
     }
 }

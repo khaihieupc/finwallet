@@ -39,4 +39,15 @@ public class GlobalExceptionHandler {
                         null
                 ));
     }
+    @ExceptionHandler(InvalidRefreshTokenException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidRefreshTokenException() {
+        return ResponseEntity
+                .status(HttpStatus.UNAUTHORIZED)
+                .body(new ApiResponse<>(
+                        HttpStatus.UNAUTHORIZED.value(),
+                        "Invalid refresh token",
+                        null
+                ));
+    }
+
 }

@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/finwallet
+    username: postgres
+    password: 123456
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+  flyway:
+    enabled: true
+
+jwt:
+  secret: qX9vL2mP7kR4tW8yB1nF5jH3cZ6sA0eG8uD2iK4oN6M=
+  access-token-expiration: 900000
+  refresh-token-expiration: 604800000
+
