@@ -38,4 +38,17 @@ class GlobalExceptionHandlerTest {
         assertEquals("User account is locked", body.getMessage());
         assertNull(body.getData());
     }
+
+    @Test
+    void handleWalletNotFoundExceptionReturnsNotFound() {
+        ResponseEntity<ApiResponse<Void>> response = handler.handleWalletNotFoundException();
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertNull(response.getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE));
+        ApiResponse<Void> body = response.getBody();
+        assertNotNull(body);
+        assertEquals(404, body.getStatus());
+        assertEquals("Wallet not found", body.getMessage());
+        assertNull(body.getData());
+    }
 }
