@@ -6,6 +6,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -15,6 +16,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
 import java.util.UUID;
 
@@ -24,16 +26,27 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest(properties = {
-        "jwt.access-token-expiration=900000",
-})
-@ActiveProfiles("test")
 class JwtServiceTest {
 
-    @Autowired
     private JwtProperties jwtProperties;
-    @Autowired
     private JwtService jwtService;
+
+    @BeforeEach
+    void setUp() {
+        jwtProperties = new JwtProperties();
+
+        jwtProperties.setSecret(
+                Base64.getEncoder().encodeToString(
+                        new byte[32]
+                )
+        );
+
+        jwtProperties.setAccessTokenExpiration(900_000L);
+        jwtProperties.setRefreshTokenExpiration(604_800_000L);
+
+        jwtService = new JwtService(jwtProperties);
+    }
+
 
     @Test
     void generatesAccessTokenWithExpectedClaims() {
@@ -105,6 +118,7 @@ class JwtServiceTest {
     void rejectsNullOrEmptyToken(String token) {
         assertFalse(jwtService.validateToken(token));
     }
+
     private User createUser() {
         User user = new User("user@example.com", "0343385034");
         ReflectionTestUtils.setField(user, "id", UUID.randomUUID());
