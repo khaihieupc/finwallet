@@ -27,11 +27,6 @@ public class WalletController {
         Wallet wallet = walletService.getCurrentWallet(userId);
         return new ApiResponse<>(HttpStatus.OK.value()
                 , "Success"
-                , new WalletResponse(wallet.getId()
-                , wallet.getBalance()
-                , wallet.getCurrency()
-                , wallet.getStatus()
-                , wallet.getCreatedAt()
-                , wallet.getUpdatedAt()));
+                , WalletResponse.from(wallet));
     }
 }
