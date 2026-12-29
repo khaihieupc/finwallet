@@ -46,11 +46,12 @@ public abstract class AbstractIntegrationTest {
 
             cleanupJdbcTemplate.execute("""
                     TRUNCATE TABLE
-                        public.refresh_tokens,
-                        public.refresh_token_families,
-                        public.wallets,
-                        public.users
-                    RESTART IDENTITY
+                                        public.transactions,
+                                        public.refresh_tokens,
+                                        public.refresh_token_families,
+                                        public.wallets,
+                                        public.users
+                                    RESTART IDENTITY
                     """);
         }
     }

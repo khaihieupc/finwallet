@@ -47,7 +47,7 @@ public class DatabaseIntegrationTest extends AbstractIntegrationTest {
             return version;
         });
 
-        List<String> requiredVersions = List.of("1", "2", "3", "4", "5", "6", "7");
+        List<String> requiredVersions = List.of("1", "2", "3", "4", "5", "6", "7", "8");
         assertTrue(appliedVersions.containsAll(requiredVersions),
                 () -> "Expected migrations " + requiredVersions + ", applied " + appliedVersions);
     }
@@ -66,7 +66,8 @@ public class DatabaseIntegrationTest extends AbstractIntegrationTest {
                 "wallets",
                 "refresh_tokens",
                 "refresh_token_families",
-                "flyway_schema_history"
+                "flyway_schema_history",
+                "transactions"
         );
         assertTrue(tables.containsAll(requiredTables),
                 () -> "Expected tables " + requiredTables + ", found " + tables);
@@ -79,18 +80,26 @@ public class DatabaseIntegrationTest extends AbstractIntegrationTest {
         assertTrue(!migrationHistory.isEmpty(), "Expected Flyway migration history");
 
         UUID userId = UUID.randomUUID();
+        UUID walletId = UUID.randomUUID();
         UUID familyId = UUID.randomUUID();
         TransactionTemplate transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
         transaction.executeWithoutResult(status -> {
             jdbcTemplate.update("INSERT INTO public.users (id, email, phone_number) VALUES (?, ?, ?)",
                     userId, "isolation@example.com", "0912345678");
-            jdbcTemplate.update("INSERT INTO public.wallets (user_id) VALUES (?)", userId);
+            jdbcTemplate.update("INSERT INTO public.wallets (id, user_id, balance) VALUES (?, ?, 100000.00)",
+                    walletId, userId);
             jdbcTemplate.update("INSERT INTO public.refresh_token_families (id, user_id) VALUES (?, ?)",
                     familyId, userId);
             jdbcTemplate.update("""
                     INSERT INTO public.refresh_tokens (user_id, family_id, token_hash, expires_at)
                     VALUES (?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '1 day')
                     """, userId, familyId, "a".repeat(64));
+            jdbcTemplate.update("""
+                    INSERT INTO public.transactions (
+                        wallet_id, type, amount, currency, balance_before, balance_after, idempotency_key
+                    )
+                    VALUES (?, 'DEPOSIT', 100000.00, 'VND', 0.00, 100000.00, ?)
+                    """, walletId, "isolation-deposit");
         });
 
         assertBusinessTableCounts(1);
@@ -102,7 +111,8 @@ public class DatabaseIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void assertBusinessTableCounts(long expectedCount) {
-        for (String table : List.of("users", "wallets", "refresh_tokens", "refresh_token_families")) {
+        List<String> tables = List.of("users", "wallets", "refresh_tokens", "refresh_token_families", "transactions");
+        for (String table : tables) {
             Long count = jdbcTemplate.queryForObject("SELECT count(*) FROM public." + table, Long.class);
             assertEquals(expectedCount, count, () -> "Unexpected row count in " + table);
         }
