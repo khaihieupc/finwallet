@@ -1,6 +1,5 @@
-package com.example.finwalletapplication.transaction;
+package com.example.finwalletapplication.transaction.entity;
 
-import com.example.finwalletapplication.transaction.entity.Transaction;
 import com.example.finwalletapplication.transaction.enums.TransactionType;
 import com.example.finwalletapplication.user.entity.User;
 import com.example.finwalletapplication.wallet.entity.Wallet;
