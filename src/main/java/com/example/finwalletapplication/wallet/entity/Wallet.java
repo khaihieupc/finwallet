@@ -1,5 +1,9 @@
 package com.example.finwalletapplication.wallet.entity;
 
+import com.example.finwalletapplication.common.exception.BalanceLimitExceededException;
+import com.example.finwalletapplication.common.exception.InsufficientBalanceException;
+import com.example.finwalletapplication.common.exception.WalletLockedException;
+import com.example.finwalletapplication.common.money.VndMoney;
 import com.example.finwalletapplication.user.entity.User;
 import com.example.finwalletapplication.wallet.enums.WalletStatus;
 import jakarta.persistence.*;
@@ -16,6 +20,7 @@ import java.util.UUID;
 @Entity
 @Table(name = "wallets")
 public class Wallet {
+    private static final String INVALID_AMOUNT = "Số tiền không hợp lệ";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -54,20 +59,12 @@ public class Wallet {
         this.user = Objects.requireNonNull(user, "User must not be null");
     }
 
-    public void credit(BigDecimal amount) {
-        this.balance = this.balance.add(amount);
-    }
-
-    public void debit(BigDecimal amount) {
-        this.balance = this.balance.subtract(amount);
-    }
-
     public boolean isActive() {
-        return this.status ==WalletStatus.ACTIVE;
+        return this.status == WalletStatus.ACTIVE;
     }
 
     public boolean isLocked() {
-        return this.status ==WalletStatus.LOCKED;
+        return this.status == WalletStatus.LOCKED;
     }
 
     public void lock() {
@@ -77,4 +74,31 @@ public class Wallet {
     public void unlock() {
         status = WalletStatus.ACTIVE;
     }
+
+    public void credit(BigDecimal amount) {
+        validateActiveWallet();
+        BigDecimal normalizedAmount = VndMoney.validateAndNormalize(amount, false, INVALID_AMOUNT);
+
+        BigDecimal newBalance = balance.add(normalizedAmount);
+        if (newBalance.compareTo(VndMoney.MAX_BALANCE) > 0) {
+            throw new BalanceLimitExceededException("Số dư sau khi nạp vượt giới hạn");
+        }
+        balance = newBalance;
+    }
+
+    public void debit(BigDecimal amount) {
+        validateActiveWallet();
+        BigDecimal normalizedAmount = VndMoney.validateAndNormalize(amount, false, INVALID_AMOUNT);
+        if (balance.compareTo(normalizedAmount) < 0) {
+            throw new InsufficientBalanceException("Không đủ số dư");
+        }
+        balance = balance.subtract(normalizedAmount);
+    }
+
+    private void validateActiveWallet() {
+        if (this.status != WalletStatus.ACTIVE) {
+            throw new WalletLockedException("Ví đã bị khóa");
+        }
+    }
+
 }
