@@ -17,16 +17,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
-import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -126,16 +123,18 @@ class WithdrawIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void shouldRollbackWhenIdempotencyKeyIsDuplicated() {
+    void shouldReturnExistingTransactionWhenIdempotencyKeyIsDuplicated() {
         Wallet wallet = createWallet("owner@example.com", "0912345678");
         var ownerId = wallet.getUser().getId();
         Transaction first = transactionService.withdraw(ownerId, AMOUNT, IDEMPOTENCY_KEY);
         Wallet afterFirstWithdraw = walletRepository.findById(wallet.getId()).orElseThrow();
 
-        DataIntegrityViolationException failure = assertThrows(DataIntegrityViolationException.class,
-                () -> transactionService.withdraw(ownerId, AMOUNT, IDEMPOTENCY_KEY));
+        Transaction replay = transactionService.withdraw(ownerId, AMOUNT, IDEMPOTENCY_KEY);
 
-        assertEquals("23505", assertInstanceOf(SQLException.class, failure.getMostSpecificCause()).getSQLState());
+        assertEquals(first.getId(), replay.getId());
+        assertEquals(first.getAmount(), replay.getAmount());
+        assertEquals(first.getBalanceBefore(), replay.getBalanceBefore());
+        assertEquals(first.getBalanceAfter(), replay.getBalanceAfter());
         assertEquals(new BigDecimal("60.00"), afterFirstWithdraw.getBalance());
         assertWalletUnchanged(afterFirstWithdraw);
         assertEquals(1L, transactionRepository.count());

@@ -1,275 +1,131 @@
 package com.example.finwalletapplication.transaction.service;
 
-import com.example.finwalletapplication.common.exception.BalanceLimitExceededException;
-import com.example.finwalletapplication.common.exception.InsufficientBalanceException;
-import com.example.finwalletapplication.common.exception.UserNotAuthenticatedException;
-import com.example.finwalletapplication.common.exception.WalletLockedException;
-import com.example.finwalletapplication.common.exception.WalletNotFoundException;
 import com.example.finwalletapplication.transaction.entity.Transaction;
 import com.example.finwalletapplication.transaction.enums.TransactionType;
-import com.example.finwalletapplication.transaction.repository.TransactionRepository;
 import com.example.finwalletapplication.user.entity.User;
 import com.example.finwalletapplication.wallet.entity.Wallet;
-import com.example.finwalletapplication.wallet.service.WalletService;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.NullSource;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
+import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static com.example.finwalletapplication.transaction.enums.TransactionType.DEPOSIT;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class TransactionServiceTest {
+    private static final String IDEMPOTENCY_CONSTRAINT = "uk_transactions_wallet_idempotency_key";
+    private static final String KEY = "request-key";
     private static final BigDecimal AMOUNT = new BigDecimal("50.00");
-    private static final BigDecimal INITIAL_BALANCE = new BigDecimal("100.00");
-    private static final String IDEMPOTENCY_KEY = "deposit-test";
 
     @Mock
-    private WalletService walletService;
-
-    @Mock
-    private TransactionRepository transactionRepository;
+    private TransactionExecutionService executionService;
 
     @InjectMocks
-    private TransactionService transactionService;
+    private TransactionService service;
 
     private final UUID userId = UUID.randomUUID();
-    private final Wallet wallet = new Wallet(new User("owner@example.com", "0912345678"));
 
-    @Test
-    void shouldDepositSuccessfully() {
-        wallet.credit(INITIAL_BALANCE);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-        when(transactionRepository.saveAndFlush(any(Transaction.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
+    @ParameterizedTest
+    @EnumSource(TransactionType.class)
+    void shouldReturnExecutionResult(TransactionType type) {
+        Wallet wallet = new Wallet(new User("owner@example.com", "0912345678"));
+        BigDecimal before = new BigDecimal("100.00");
+        BigDecimal after = type == DEPOSIT ? before.add(AMOUNT) : before.subtract(AMOUNT);
+        Transaction expected = new Transaction(wallet, type, AMOUNT, before, after, KEY);
+        when(executionService.execute(userId, type, AMOUNT, KEY)).thenReturn(expected);
 
-        Transaction result = transactionService.deposit(userId, AMOUNT, IDEMPOTENCY_KEY);
+        Transaction actual = type == DEPOSIT ? service.deposit(userId, AMOUNT, KEY) : service.withdraw(userId, AMOUNT, KEY);
 
-        ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
-        verify(transactionRepository).saveAndFlush(captor.capture());
-
-        Transaction saved = captor.getValue();
-        BigDecimal expectedBalance = new BigDecimal("150.00");
-        assertSame(saved, result);
-        assertSame(wallet, saved.getWallet());
-        assertEquals(TransactionType.DEPOSIT, saved.getType());
-        assertEquals(AMOUNT, saved.getAmount());
-        assertEquals(wallet.getCurrency(), saved.getCurrency());
-        assertEquals(INITIAL_BALANCE, saved.getBalanceBefore());
-        assertEquals(expectedBalance, saved.getBalanceAfter());
-        assertEquals(IDEMPOTENCY_KEY, saved.getIdempotencyKey());
-        assertEquals(expectedBalance, wallet.getBalance());
+        assertSame(expected, actual);
+        verify(executionService, never()).findExistingTransaction(userId, type, AMOUNT, KEY);
     }
 
     @Test
-    void shouldRejectDepositWhenUserIsInvalid() {
-        UserNotAuthenticatedException failure = new UserNotAuthenticatedException("User not authenticated");
-        when(walletService.getCurrentWallet(userId)).thenThrow(failure);
+    void shouldRecoverFromMatchingUniqueConstraintViolation() {
+        Transaction existing = existingDeposit();
+        when(executionService.execute(userId, DEPOSIT, AMOUNT, KEY))
+                .thenThrow(constraintFailure("23505", IDEMPOTENCY_CONSTRAINT));
+        when(executionService.findExistingTransaction(userId, DEPOSIT, AMOUNT, KEY)).thenReturn(Optional.of(existing));
 
-        assertSame(failure, assertThrows(UserNotAuthenticatedException.class,
-                () -> transactionService.deposit(userId, AMOUNT, IDEMPOTENCY_KEY)));
-        verifyNoInteractions(transactionRepository);
-    }
-
-    @Test
-    void shouldRejectDepositWhenWalletNotFound() {
-        WalletNotFoundException failure = new WalletNotFoundException("Wallet not found");
-        when(walletService.getCurrentWallet(userId)).thenThrow(failure);
-
-        assertSame(failure, assertThrows(WalletNotFoundException.class,
-                () -> transactionService.deposit(userId, AMOUNT, IDEMPOTENCY_KEY)));
-        verifyNoInteractions(transactionRepository);
-    }
-
-    @Test
-    void shouldRejectDepositWhenWalletLocked() {
-        wallet.credit(INITIAL_BALANCE);
-        wallet.lock();
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-
-        assertThrows(WalletLockedException.class, () -> transactionService.deposit(userId, AMOUNT, IDEMPOTENCY_KEY));
-        assertEquals(INITIAL_BALANCE, wallet.getBalance());
-        verifyNoInteractions(transactionRepository);
+        assertSame(existing, service.deposit(userId, AMOUNT, KEY));
     }
 
     @ParameterizedTest
-    @NullSource
-    @ValueSource(strings = {"0", "-1", "0.50", "100000000000000000"})
-    void shouldRejectDepositWithInvalidAmount(BigDecimal amount) {
-        wallet.credit(INITIAL_BALANCE);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-
-        assertThrows(IllegalArgumentException.class, () -> transactionService.deposit(userId, amount, IDEMPOTENCY_KEY));
-        assertEquals(INITIAL_BALANCE, wallet.getBalance());
-        verifyNoInteractions(transactionRepository);
+    @CsvSource({"23505, other_unique_constraint", "23514, uk_transactions_wallet_idempotency_key"})
+    void shouldRethrowUnrelatedConstraintViolation(String sqlState, String constraintName) {
+        assertRethrownWithoutRecovery(constraintFailure(sqlState, constraintName));
     }
 
     @Test
-    void shouldRejectDepositWhenBalanceExceedsLimit() {
-        BigDecimal maximumBalance = new BigDecimal("99999999999999999.00");
-        wallet.credit(maximumBalance);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
+    void shouldRecoverFromOptimisticLockingConflict() {
+        Transaction existing = existingDeposit();
+        when(executionService.execute(userId, DEPOSIT, AMOUNT, KEY))
+                .thenThrow(new OptimisticLockingFailureException("Stale wallet"));
+        when(executionService.findExistingTransaction(userId, DEPOSIT, AMOUNT, KEY)).thenReturn(Optional.of(existing));
 
-        assertThrows(BalanceLimitExceededException.class,
-                () -> transactionService.deposit(userId, BigDecimal.ONE, IDEMPOTENCY_KEY));
-        assertEquals(maximumBalance, wallet.getBalance());
-        verifyNoInteractions(transactionRepository);
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    @ValueSource(strings = {" ", "\t"})
-    void shouldRejectDepositWithInvalidIdempotencyKey(String key) {
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-
-        assertThrows(IllegalArgumentException.class, () -> transactionService.deposit(userId, AMOUNT, key));
-        verifyNoInteractions(transactionRepository);
+        assertSame(existing, service.deposit(userId, AMOUNT, KEY));
     }
 
     @Test
-    void shouldPropagateRepositoryException() {
-        DataIntegrityViolationException failure = new DataIntegrityViolationException("Could not save deposit");
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-        when(transactionRepository.saveAndFlush(any(Transaction.class))).thenThrow(failure);
+    void shouldRethrowOriginalExceptionWhenRecoveryFindsNoTransaction() {
+        var failure = new OptimisticLockingFailureException("Stale wallet");
+        when(executionService.execute(userId, DEPOSIT, AMOUNT, KEY)).thenThrow(failure);
+        when(executionService.findExistingTransaction(userId, DEPOSIT, AMOUNT, KEY)).thenReturn(Optional.empty());
 
-        assertSame(failure, assertThrows(DataIntegrityViolationException.class,
-                () -> transactionService.deposit(userId, AMOUNT, IDEMPOTENCY_KEY)));
-        verify(transactionRepository).saveAndFlush(any(Transaction.class));
+        assertSame(failure, assertThrows(OptimisticLockingFailureException.class,
+                () -> service.deposit(userId, AMOUNT, KEY)));
+        verify(executionService).findExistingTransaction(userId, DEPOSIT, AMOUNT, KEY);
     }
 
     @Test
-    void shouldWithdrawSuccessfully() {
-        wallet.credit(INITIAL_BALANCE);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-        when(transactionRepository.saveAndFlush(any(Transaction.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
-
-        Transaction result = transactionService.withdraw(userId, AMOUNT, IDEMPOTENCY_KEY);
-
-        ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
-        verify(transactionRepository).saveAndFlush(captor.capture());
-
-        Transaction saved = captor.getValue();
-        BigDecimal expectedBalance = new BigDecimal("50.00");
-        assertSame(saved, result);
-        assertSame(wallet, saved.getWallet());
-        assertEquals(TransactionType.WITHDRAW, saved.getType());
-        assertEquals(AMOUNT, saved.getAmount());
-        assertEquals(wallet.getCurrency(), saved.getCurrency());
-        assertEquals(INITIAL_BALANCE, saved.getBalanceBefore());
-        assertEquals(expectedBalance, saved.getBalanceAfter());
-        assertEquals(IDEMPOTENCY_KEY, saved.getIdempotencyKey());
-        assertEquals(expectedBalance, wallet.getBalance());
+    void shouldRethrowUnsupportedExceptionWithoutRecovery() {
+        assertRethrownWithoutRecovery(new IllegalArgumentException("Invalid amount"));
     }
 
     @Test
-    void shouldRejectWithdrawWhenUserIsInvalid() {
-        UserNotAuthenticatedException failure = new UserNotAuthenticatedException("User not authenticated");
-        when(walletService.getCurrentWallet(userId)).thenThrow(failure);
-
-        assertSame(failure, assertThrows(UserNotAuthenticatedException.class,
-                () -> transactionService.withdraw(userId, AMOUNT, IDEMPOTENCY_KEY)));
-        verifyNoInteractions(transactionRepository);
+    void shouldNotRecoverInsideAnOuterTransaction() {
+        boolean previouslyActive = TransactionSynchronizationManager.isActualTransactionActive();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertRethrownWithoutRecovery(new OptimisticLockingFailureException("Stale wallet"));
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(previouslyActive);
+        }
     }
 
-    @Test
-    void shouldRejectWithdrawWhenWalletNotFound() {
-        WalletNotFoundException failure = new WalletNotFoundException("Wallet not found");
-        when(walletService.getCurrentWallet(userId)).thenThrow(failure);
+    private void assertRethrownWithoutRecovery(RuntimeException failure) {
+        when(executionService.execute(userId, DEPOSIT, AMOUNT, KEY)).thenThrow(failure);
 
-        assertSame(failure, assertThrows(WalletNotFoundException.class,
-                () -> transactionService.withdraw(userId, AMOUNT, IDEMPOTENCY_KEY)));
-        verifyNoInteractions(transactionRepository);
+        assertSame(failure, assertThrows(failure.getClass(), () -> service.deposit(userId, AMOUNT, KEY)));
+        verify(executionService, never()).findExistingTransaction(userId, DEPOSIT, AMOUNT, KEY);
     }
 
-    @Test
-    void shouldRejectWithdrawWhenWalletLocked() {
-        wallet.credit(INITIAL_BALANCE);
-        wallet.lock();
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-
-        assertThrows(WalletLockedException.class, () -> transactionService.withdraw(userId, AMOUNT, IDEMPOTENCY_KEY));
-        assertEquals(INITIAL_BALANCE, wallet.getBalance());
-        verifyNoInteractions(transactionRepository);
+    private Transaction existingDeposit() {
+        Wallet wallet = new Wallet(new User("owner@example.com", "0912345678"));
+        return new Transaction(wallet, DEPOSIT, AMOUNT, BigDecimal.ZERO, AMOUNT, KEY);
     }
 
-    @ParameterizedTest
-    @NullSource
-    @ValueSource(strings = {"0", "-1", "0.50", "100000000000000000"})
-    void shouldRejectWithdrawWithInvalidAmount(BigDecimal amount) {
-        wallet.credit(INITIAL_BALANCE);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-
-        assertThrows(IllegalArgumentException.class, () -> transactionService.withdraw(userId, amount, IDEMPOTENCY_KEY));
-        assertEquals(INITIAL_BALANCE, wallet.getBalance());
-        verifyNoInteractions(transactionRepository);
-    }
-
-    @Test
-    void shouldRejectWithdrawWhenBalanceIsInsufficient() {
-        BigDecimal originalBalance = new BigDecimal("100.00");
-        wallet.credit(originalBalance);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-
-        assertThrows(InsufficientBalanceException.class,
-                () -> transactionService.withdraw(userId, new BigDecimal("101.00"), IDEMPOTENCY_KEY));
-        assertEquals(originalBalance, wallet.getBalance());
-        verifyNoInteractions(transactionRepository);
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    @ValueSource(strings = {" ", "\t"})
-    void shouldRejectWithdrawWithInvalidIdempotencyKey(String key) {
-        wallet.credit(INITIAL_BALANCE);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-
-        assertThrows(IllegalArgumentException.class, () -> transactionService.withdraw(userId, AMOUNT, key));
-        verifyNoInteractions(transactionRepository);
-    }
-
-    @Test
-    void shouldPropagateRepositoryExceptionWhenWithdrawing() {
-        wallet.credit(INITIAL_BALANCE);
-        DataIntegrityViolationException failure = new DataIntegrityViolationException("Could not save withdrawal");
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-        when(transactionRepository.saveAndFlush(any(Transaction.class))).thenThrow(failure);
-
-        assertSame(failure, assertThrows(DataIntegrityViolationException.class,
-                () -> transactionService.withdraw(userId, AMOUNT, IDEMPOTENCY_KEY)));
-        verify(transactionRepository).saveAndFlush(any(Transaction.class));
-    }
-
-    @Test
-    void shouldWithdrawEntireBalance() {
-        wallet.credit(INITIAL_BALANCE);
-        when(walletService.getCurrentWallet(userId)).thenReturn(wallet);
-        when(transactionRepository.saveAndFlush(any(Transaction.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
-
-        transactionService.withdraw(userId, INITIAL_BALANCE, IDEMPOTENCY_KEY);
-
-        ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
-        verify(transactionRepository).saveAndFlush(captor.capture());
-        assertEquals(new BigDecimal("0.00"), wallet.getBalance());
-        assertEquals(INITIAL_BALANCE, captor.getValue().getAmount());
-        assertEquals(new BigDecimal("0.00"), captor.getValue().getBalanceAfter());
-        assertEquals(TransactionType.WITHDRAW, captor.getValue().getType());
+    private DataIntegrityViolationException constraintFailure(String sqlState, String constraintName) {
+        SQLException cause = new SQLException("Constraint violation", sqlState);
+        var violation = new ConstraintViolationException("Constraint violation", cause, constraintName);
+        return new DataIntegrityViolationException("Could not save transaction", violation);
     }
 }
